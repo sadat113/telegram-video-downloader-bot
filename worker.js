@@ -13,10 +13,10 @@ function json(data, status = 200) {
   });
 }
 
-function isAuthorized(request, url, env) {
+// Admin credentials are accepted only in a request header, never in a URL.
+function isAuthorized(request, env) {
   if (!env.ADMIN_PASSWORD) return false;
-  const key = request.headers.get("X-Admin-Key") || url.searchParams.get("key");
-  return key === env.ADMIN_PASSWORD;
+  return request.headers.get("X-Admin-Key") === env.ADMIN_PASSWORD;
 }
 
 export default {
@@ -40,10 +40,16 @@ export default {
       });
     }
 
-    // ── تنظیم خودکار Webhook ──
+    // ── تنظیم خودکار Webhook (فقط مدیر مجاز است) ──
     if (path === "/setup-webhook") {
+      if (!isAuthorized(request, env)) {
+        return json({ ok: false, error: env.ADMIN_PASSWORD ? "رمز عبور مدیریت لازم است." : "ADMIN_PASSWORD تنظیم نشده است." }, 401);
+      }
       if (!env.TELEGRAM_BOT_TOKEN) {
         return new Response("❌ TELEGRAM_BOT_TOKEN تنظیم نشده", { status: 500 });
+      }
+      if (!env.WEBHOOK_SECRET) {
+        return new Response("❌ WEBHOOK_SECRET تنظیم نشده", { status: 500 });
       }
       const webhookUrl = `${url.origin}/webhook`;
       const res = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/setWebhook`, {
@@ -53,7 +59,7 @@ export default {
           url: webhookUrl,
           allowed_updates: ["message", "callback_query", "pre_checkout_query"],
           drop_pending_updates: true,
-          secret_token: env.WEBHOOK_SECRET || undefined
+          secret_token: env.WEBHOOK_SECRET
         })
       });
       const data = await res.json();
@@ -62,24 +68,25 @@ export default {
 
     // ── دریافت آپدیت‌های تلگرام ──
     if (path === "/webhook" && request.method === "POST") {
-      if (env.WEBHOOK_SECRET) {
-        const incoming = request.headers.get("X-Telegram-Bot-Api-Secret-Token");
-        if (incoming !== env.WEBHOOK_SECRET) {
-          return new Response("Unauthorized", { status: 403 });
-        }
+      if (!env.WEBHOOK_SECRET) {
+        return new Response("Webhook secret is not configured", { status: 503 });
+      }
+      const incoming = request.headers.get("X-Telegram-Bot-Api-Secret-Token");
+      if (incoming !== env.WEBHOOK_SECRET) {
+        return new Response("Unauthorized", { status: 403 });
       }
       try {
         const update = await request.json();
         ctx.waitUntil(handleUpdate(update, env));
         return new Response("OK", { status: 200 });
       } catch (e) {
-        return new Response(`Error: ${e.message}`, { status: 400 });
+        return new Response("Invalid update payload", { status: 400 });
       }
     }
 
     // ── مسیرهای API پنل (محافظت‌شده با رمز عبور) ──
     if (path.startsWith("/api/")) {
-      if (!isAuthorized(request, url, env)) {
+      if (!isAuthorized(request, env)) {
         return json({ ok: false, error: env.ADMIN_PASSWORD ? "رمز عبور اشتباه است." : "ADMIN_PASSWORD تنظیم نشده است." }, 401);
       }
 
@@ -129,7 +136,7 @@ export default {
 
         return json({ ok: false, error: "Not Found" }, 404);
       } catch (e) {
-        return json({ ok: false, error: e.message }, 500);
+        return json({ ok: false, error: "Internal server error" }, 500);
       }
     }
 
