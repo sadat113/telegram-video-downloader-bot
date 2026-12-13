@@ -13,7 +13,8 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s", level=logging.INFO
 )
 
-BOT_TOKEN = "9012179462:AAEHMxdVCsbBFd83h0odVRoKZ6Cpd8DdM28"
+# Keep credentials outside source control. Set TELEGRAM_BOT_TOKEN in the
+# process environment before starting the bot.
 URL_REGEX = re.compile(r"https?://[^\s<>\"']+")
 FFMPEG_PATH = imageio_ffmpeg.get_ffmpeg_exe()
 
@@ -62,14 +63,13 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     out_template = os.path.join(tmp_dir, f"{out_prefix}.%(ext)s")
 
     try:
-        # دانلود غیرهمزمان برای جلوگیری از قفل شدن رویدادها
+        # Run the blocking yt-dlp call in a worker thread to keep the event loop responsive.
         info = await loop.run_in_executor(None, do_download, url, out_template)
 
-        # پیدا کردن فایل خروجی
         pattern = os.path.join(tmp_dir, f"{out_prefix}.*")
         found = glob.glob(pattern)
         if not found:
-            raise Exception("فایل ویدیو روی سرور یافت نشد.")
+            raise RuntimeError("فایل ویدیو روی سرور یافت نشد.")
 
         file_path = found[0]
         title = info.get("title", "ویدیو")
@@ -87,12 +87,6 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 write_timeout=120
             )
 
-        # پاک کردن فایل بعد از ارسال
-        try:
-            os.remove(file_path)
-        except Exception:
-            pass
-
     except Exception as e:
         err_str = str(e)
         if "max_filesize" in err_str.lower() or "too large" in err_str.lower():
@@ -103,12 +97,25 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await wait_msg.edit_text(err_msg)
         except Exception:
             await update.message.reply_text(err_msg)
+    finally:
+        # Always remove temporary media, including after Telegram/API failures.
+        pattern = os.path.join(tmp_dir, f"{out_prefix}.*")
+        for path in glob.glob(pattern):
+            try:
+                os.remove(path)
+            except OSError:
+                logging.warning("Could not remove temporary download: %s", path)
 
 def main():
-    # تنظیم تایم‌اوت‌های شبکه برای تلگرام
+    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    if not bot_token:
+        raise SystemExit(
+            "Missing TELEGRAM_BOT_TOKEN. Set it as an environment variable before starting the bot."
+        )
+
     app = (
         ApplicationBuilder()
-        .token(BOT_TOKEN)
+        .token(bot_token)
         .connect_timeout(30.0)
         .read_timeout(60.0)
         .write_timeout(60.0)
@@ -119,7 +126,7 @@ def main():
     app.add_handler(CommandHandler("help", start_command))
     app.add_handler(MessageHandler(filters.TEXT & (~filters.COMMAND), handle_message))
 
-    print("SnapiVidBot is running successfully with FFmpeg...")
+    print("SnapiVidBot is running with credentials loaded from the environment...")
     app.run_polling()
 
 if __name__ == "__main__":
