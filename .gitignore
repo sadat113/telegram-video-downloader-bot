@@ -1,2 +1,9 @@
+.env
+.env.*
+!.env.example
+
 .tgcloud/
 node_modules/
+downloads/
+__pycache__/
+*.py[cod]
