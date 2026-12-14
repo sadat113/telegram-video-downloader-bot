@@ -102,8 +102,7 @@ jobs:
                 ERR_LINE=$(grep -m1 "ERROR:" /tmp/yt.log | cut -c1-180)
                 curl -s -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
                   -d chat_id="${CHAT_ID}" \
-                  --data-urlencode "text=❌ دانلود ناموفق یا حجم بیشتر از ۴۹ مگابایت است.
-علت فنی: ${ERR_LINE:-نامشخص}"
+                  --data-urlencode "text=❌ دانلود ناموفق یا حجم بیشتر از ۴۹ مگابایت است. علت فنی: ${ERR_LINE:-نامشخص}"
                 exit 0
               fi
             fi
